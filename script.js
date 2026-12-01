@@ -159,6 +159,10 @@
       obstacleShadow: value('--obstacle-shadow'),
       obstacleHatch: value('--obstacle-hatch'),
       coinShadow: value('--coin-shadow'),
+      arenaTexture: value('--arena-texture'),
+      arenaSpeckle: value('--arena-speckle'),
+      portalRecess: value('--portal-recess'),
+      groundShadow: value('--ground-shadow'),
       homeGrid: value('--home-grid'),
       homeHead: value('--home-snake-head'),
       homeTail: value('--home-snake-tail'),
@@ -175,6 +179,17 @@
     ctx.arcTo(x, y + height, x, y, r);
     ctx.arcTo(x, y, x + width, y, r);
     ctx.closePath();
+  }
+
+  function wrapDelta(delta, size) {
+    if (delta > size / 2) return delta - size;
+    if (delta < -size / 2) return delta + size;
+    return delta;
+  }
+
+  function lerpAngle(from, to, amount) {
+    const difference = ((to - from + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    return from + difference * clamp(amount, 0, 1);
   }
 
   /* ---------- LocalStorage manager ---------- */
@@ -402,12 +417,19 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.palette = readPalette();
+      this.headAngle = 0;
+      this.hasHeadAngle = false;
+      this.lastFoodKey = null;
+      this.lastScore = 0;
+      this.sparkles = [];
+      this.texture = this.buildTexture();
       this.resize();
       window.addEventListener('resize', () => this.resize());
     }
 
     setPalette() {
       this.palette = readPalette();
+      this.texture = this.buildTexture();
     }
 
     resize() {
@@ -417,15 +439,110 @@
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
+    buildTexture() {
+      const random = mulberry32(913371);
+      const points = [];
+      for (let i = 0; i < 260; i += 1) {
+        points.push({
+          x: random() * BOARD_SIZE,
+          y: random() * BOARD_SIZE,
+          radius: 0.4 + random() * 1.7,
+          alpha: 0.18 + random() * 0.82
+        });
+      }
+      return points;
+    }
+
+    forEachWrapped(x, y, radius, draw) {
+      const offsetsX = [0];
+      const offsetsY = [0];
+      if (x - radius < 0) offsetsX.push(BOARD_SIZE);
+      if (x + radius > BOARD_SIZE) offsetsX.push(-BOARD_SIZE);
+      if (y - radius < 0) offsetsY.push(BOARD_SIZE);
+      if (y + radius > BOARD_SIZE) offsetsY.push(-BOARD_SIZE);
+      offsetsX.forEach((offsetX) => {
+        offsetsY.forEach((offsetY) => draw(x + offsetX, y + offsetY));
+      });
+    }
+
+    syncFoodEffects(game, time) {
+      const key = game.food ? `${game.food.x},${game.food.y}` : null;
+      const score = game.score || 0;
+      if (score < this.lastScore) this.sparkles.length = 0;
+      if (this.lastFoodKey && score > this.lastScore && key !== this.lastFoodKey) {
+        const [x, y] = this.lastFoodKey.split(',').map(Number);
+        this.spawnSparkles((x + 0.5) * CELL, (y + 0.5) * CELL, time);
+      }
+      this.lastFoodKey = key;
+      this.lastScore = score;
+    }
+
+    spawnSparkles(x, y, time) {
+      const seed = (Math.floor(time * 10) ^ (x * 131) ^ (y * 977)) >>> 0;
+      const random = mulberry32(seed);
+      const palette = this.palette;
+      for (let i = 0; i < 10; i += 1) {
+        const angle = (i / 10) * Math.PI * 2 + random() * 0.5;
+        const speed = 0.025 + random() * 0.045;
+        this.sparkles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.012,
+          born: time,
+          life: 480 + random() * 260,
+          size: 1.6 + random() * 2.4,
+          color: i % 3 === 0 ? (palette.foodHighlight || '#fff3d6') : (palette.foodCore || '#ff8a3d')
+        });
+      }
+    }
+
+    drawSparkles(time) {
+      const ctx = this.ctx;
+      this.sparkles = this.sparkles.filter((sparkle) => time - sparkle.born < sparkle.life);
+      this.sparkles.forEach((sparkle) => {
+        const elapsed = time - sparkle.born;
+        const progress = elapsed / sparkle.life;
+        const x = sparkle.x + sparkle.vx * elapsed;
+        const y = sparkle.y + sparkle.vy * elapsed + progress * progress * CELL * 0.12;
+        const size = sparkle.size * (1 - progress * 0.45);
+        ctx.save();
+        ctx.globalAlpha = (1 - progress) * 0.95;
+        this.forEachWrapped(x, y, size * 3, (px, py) => this.drawStar(px, py, size, sparkle.color));
+        ctx.restore();
+      });
+    }
+
+    drawStar(x, y, size, color) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, -size * 1.8);
+      ctx.lineTo(size * 0.28, -size * 0.28);
+      ctx.lineTo(size * 1.5, 0);
+      ctx.lineTo(size * 0.28, size * 0.28);
+      ctx.lineTo(0, size * 1.8);
+      ctx.lineTo(-size * 0.28, size * 0.28);
+      ctx.lineTo(-size * 1.5, 0);
+      ctx.lineTo(-size * 0.28, -size * 0.28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
     draw(game, time, alpha) {
       const ctx = this.ctx;
       ctx.clearRect(0, 0, BOARD_SIZE, BOARD_SIZE);
-      this.drawBackground(time);
+      this.syncFoodEffects(game, time);
+      this.drawBackground();
       this.drawPortalEdges();
       this.drawObstacles(game);
       this.drawFood(game, time);
       this.drawCoin(game, time);
       this.drawSnake(game, time, alpha);
+      this.drawSparkles(time);
     }
 
     drawBackground() {
@@ -436,6 +553,25 @@
       gradient.addColorStop(1, palette.canvasBg || '#0d0f1e');
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, BOARD_SIZE, BOARD_SIZE);
+
+      ctx.save();
+      ctx.fillStyle = palette.arenaSpeckle || 'rgba(232, 226, 255, 0.045)';
+      this.texture.forEach((dot) => {
+        ctx.globalAlpha = dot.alpha;
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, dot.radius, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 0.65;
+      ctx.strokeStyle = palette.arenaTexture || 'rgba(167, 139, 250, 0.035)';
+      ctx.lineWidth = 1;
+      for (let offset = -BOARD_SIZE; offset < BOARD_SIZE * 2; offset += 15) {
+        ctx.beginPath();
+        ctx.moveTo(offset, 0);
+        ctx.lineTo(offset + BOARD_SIZE, BOARD_SIZE);
+        ctx.stroke();
+      }
+      ctx.restore();
 
       ctx.strokeStyle = palette.canvasGrid || 'rgba(139, 92, 246, 0.06)';
       ctx.lineWidth = 1;
@@ -454,13 +590,42 @@
 
     drawPortalEdges() {
       const ctx = this.ctx;
+      const palette = this.palette;
+      const recess = palette.portalRecess || 'rgba(3, 4, 12, 0.55)';
+      const clear = 'rgba(0, 0, 0, 0)';
+      const depth = 12;
+
       ctx.save();
-      ctx.strokeStyle = this.palette.portalGlow || 'rgba(167, 139, 250, 0.22)';
-      ctx.shadowColor = this.palette.portalGlow || 'rgba(167, 139, 250, 0.22)';
+      let gradient = ctx.createLinearGradient(0, 0, 0, depth);
+      gradient.addColorStop(0, recess);
+      gradient.addColorStop(1, clear);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, BOARD_SIZE, depth);
+
+      gradient = ctx.createLinearGradient(0, BOARD_SIZE, 0, BOARD_SIZE - depth);
+      gradient.addColorStop(0, recess);
+      gradient.addColorStop(1, clear);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, BOARD_SIZE - depth, BOARD_SIZE, depth);
+
+      gradient = ctx.createLinearGradient(0, 0, depth, 0);
+      gradient.addColorStop(0, recess);
+      gradient.addColorStop(1, clear);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, depth, BOARD_SIZE);
+
+      gradient = ctx.createLinearGradient(BOARD_SIZE, 0, BOARD_SIZE - depth, 0);
+      gradient.addColorStop(0, recess);
+      gradient.addColorStop(1, clear);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(BOARD_SIZE - depth, 0, depth, BOARD_SIZE);
+
+      ctx.strokeStyle = palette.portalGlow || 'rgba(167, 139, 250, 0.22)';
+      ctx.shadowColor = palette.portalGlow || 'rgba(167, 139, 250, 0.22)';
       ctx.shadowBlur = 16;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([10, 8]);
-      ctx.strokeRect(2, 2, BOARD_SIZE - 4, BOARD_SIZE - 4);
+      ctx.strokeRect(2.5, 2.5, BOARD_SIZE - 5, BOARD_SIZE - 5);
       ctx.restore();
     }
 
@@ -497,145 +662,563 @@
     drawFood(game, time) {
       if (!game.food) return;
       const ctx = this.ctx;
+      const palette = this.palette;
       const x = (game.food.x + 0.5) * CELL;
       const y = (game.food.y + 0.5) * CELL;
-      const radius = CELL * 0.32 * (1 + Math.sin(time * 0.006) * 0.09);
-      const glow = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, radius * 2.2);
-      glow.addColorStop(0, this.palette.foodHighlight || '#fff3d6');
-      glow.addColorStop(0.35, this.palette.foodCore || '#ff8a3d');
-      glow.addColorStop(1, this.palette.foodFade || 'rgba(255, 138, 61, 0)');
-      ctx.save();
-      ctx.shadowColor = this.palette.foodShadow || 'rgba(255, 138, 61, 0.72)';
-      ctx.shadowBlur = 22;
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = this.palette.foodCore || '#ff8a3d';
-      ctx.beginPath();
-      ctx.arc(x, y, radius * 0.66, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      const pulse = 1 + Math.sin(time * 0.005) * 0.07;
+      const radius = CELL * 0.34 * pulse;
+      const glowRadius = radius * 1.95;
+      const core = mixColor(palette.foodCore || '#ff8a3d', '#ff4d6d', 0.58);
+      const dark = mixColor(core, '#5b1029', 0.45);
+
+      this.forEachWrapped(x, y, glowRadius, (px, py) => {
+        ctx.save();
+        const glow = ctx.createRadialGradient(px, py, 1, px, py, glowRadius);
+        glow.addColorStop(0, palette.foodHighlight || '#fff3d6');
+        glow.addColorStop(0.28, core);
+        glow.addColorStop(1, palette.foodFade || 'rgba(255, 138, 61, 0)');
+        ctx.globalAlpha = 0.26;
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(px, py, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = palette.groundShadow || 'rgba(3, 4, 12, 0.5)';
+        ctx.shadowColor = palette.groundShadow || 'rgba(3, 4, 12, 0.5)';
+        ctx.shadowBlur = CELL * 0.38;
+        ctx.beginPath();
+        ctx.ellipse(px, py + radius * 0.8, radius * 0.86, radius * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = 1;
+
+        const apple = ctx.createRadialGradient(px - radius * 0.36, py - radius * 0.5, radius * 0.08, px, py, radius * 1.22);
+        apple.addColorStop(0, '#fff6ef');
+        apple.addColorStop(0.22, mixColor(core, '#ffffff', 0.45));
+        apple.addColorStop(0.68, core);
+        apple.addColorStop(1, dark);
+        ctx.fillStyle = apple;
+        ctx.beginPath();
+        ctx.moveTo(px, py - radius * 0.62);
+        ctx.bezierCurveTo(px - radius * 1.18, py - radius * 1.22, px - radius * 1.1, py + radius * 0.7, px, py + radius * 0.96);
+        ctx.bezierCurveTo(px + radius * 1.1, py + radius * 0.7, px + radius * 1.18, py - radius * 1.22, px, py - radius * 0.62);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = 0.42;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(px - radius * 0.34, py - radius * 0.32, radius * 0.16, radius * 0.09, -0.65, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        ctx.strokeStyle = '#6b4423';
+        ctx.lineWidth = Math.max(1, CELL * 0.05);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px, py - radius * 0.65);
+        ctx.quadraticCurveTo(px + 1, py - radius * 1.02, px + radius * 0.2, py - radius * 1.14);
+        ctx.stroke();
+
+        ctx.fillStyle = '#6ee7a8';
+        ctx.beginPath();
+        ctx.ellipse(px + radius * 0.31, py - radius * 1.12, radius * 0.32, radius * 0.14, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        this.drawStar(px - radius * 0.4, py - radius * 0.52, CELL * 0.085, 'rgba(255, 255, 255, 0.9)');
+        ctx.restore();
+      });
     }
 
     drawCoin(game, time) {
       if (!game.coin) return;
       const ctx = this.ctx;
+      const palette = this.palette;
       const x = (game.coin.x + 0.5) * CELL;
       const y = (game.coin.y + 0.5) * CELL;
       const fade = clamp((game.coin.expiresAt - time) / 1200, 0, 1);
-      const spin = 0.22 + Math.abs(Math.cos(time * 0.005 + game.coin.phase)) * 0.78;
+      const spin = 0.18 + Math.abs(Math.cos(time * 0.005 + game.coin.phase)) * 0.82;
       const radius = CELL * 0.34;
 
-      ctx.save();
-      ctx.globalAlpha = fade;
-      ctx.translate(x, y);
-      ctx.scale(spin, 1);
-      ctx.shadowColor = this.palette.coinShadow || 'rgba(255, 184, 77, 0.7)';
-      ctx.shadowBlur = 18;
-      const gold = ctx.createRadialGradient(-3, -4, 1, 0, 0, radius * 1.25);
-      gold.addColorStop(0, '#fff6c6');
-      gold.addColorStop(0.5, '#ffc857');
-      gold.addColorStop(1, '#b56d0c');
-      ctx.fillStyle = gold;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = 'rgba(255, 248, 205, 0.85)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#5a3504';
-      ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('$', 0, 1);
-      ctx.restore();
+      this.forEachWrapped(x, y, radius * 1.8, (px, py) => {
+        ctx.save();
+        ctx.globalAlpha = fade;
+
+        ctx.save();
+        ctx.translate(px, py + radius * 0.72);
+        ctx.scale(1, 0.36);
+        ctx.fillStyle = palette.groundShadow || 'rgba(3, 4, 12, 0.5)';
+        ctx.shadowColor = palette.groundShadow || 'rgba(3, 4, 12, 0.5)';
+        ctx.shadowBlur = CELL * 0.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.translate(px, py);
+        ctx.scale(spin, 1);
+
+        const outer = ctx.createRadialGradient(-radius * 0.35, -radius * 0.4, 1, 0, 0, radius * 1.12);
+        outer.addColorStop(0, '#fff8d2');
+        outer.addColorStop(0.38, '#ffd166');
+        outer.addColorStop(0.72, '#e59422');
+        outer.addColorStop(1, '#8a5207');
+        ctx.fillStyle = outer;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 250, 210, 0.9)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        const inner = ctx.createRadialGradient(-radius * 0.25, -radius * 0.3, 1, 0, 0, radius * 0.74);
+        inner.addColorStop(0, '#ffe9a3');
+        inner.addColorStop(0.7, '#f4aa24');
+        inner.addColorStop(1, '#b56d0c');
+        ctx.fillStyle = inner;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(90, 53, 4, 0.65)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.68, 0, Math.PI * 2);
+        ctx.clip();
+        const shimmerX = Math.cos(time * 0.005 + game.coin.phase) * radius * 0.9;
+        const shimmer = ctx.createLinearGradient(shimmerX - radius * 0.45, 0, shimmerX + radius * 0.45, 0);
+        shimmer.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        shimmer.addColorStop(0.5, 'rgba(255, 255, 255, 0.48)');
+        shimmer.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = shimmer;
+        ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+        ctx.restore();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(90, 53, 4, 0.75)';
+        ctx.fillText('$', 0.5, 1.5);
+        ctx.fillStyle = '#fff6c6';
+        ctx.fillText('$', 0, 1);
+        this.drawStar(-radius * 1.22, -radius * 0.95, CELL * 0.085, 'rgba(255, 246, 198, 0.95)');
+        this.drawStar(radius * 1.14, radius * 0.88, CELL * 0.06, 'rgba(255, 255, 255, 0.85)');
+        ctx.restore();
+      });
     }
 
     drawSnake(game, time, alpha) {
+      if (!game.snake.length) return;
       const ctx = this.ctx;
       const theme = THEME_BY_ID[game.themeId] || THEMES[0];
-      const length = game.snake.length;
+      const nodes = this.buildSnakeNodes(game, alpha, time);
+      const direction = game.direction || { x: 1, y: 0 };
+      const targetAngle = Math.atan2(direction.y, direction.x);
+      this.headAngle = this.hasHeadAngle ? lerpAngle(this.headAngle, targetAngle, 0.22) : targetAngle;
+      this.hasHeadAngle = true;
+      nodes[0].angle = this.headAngle;
+      const spine = this.buildSmoothSpine(nodes);
+      this.drawBody(theme, spine);
+      this.drawBodyDecor(theme, nodes, time);
 
-      // Take the shortest grid path during a portal crossing so segments never streak across the board.
-      const wrappedDelta = (delta) => {
-        if (delta > GRID_SIZE / 2) return delta - GRID_SIZE;
-        if (delta < -GRID_SIZE / 2) return delta + GRID_SIZE;
-        return delta;
-      };
+      const head = nodes[0];
+      const wrappedGridX = ((head.gridX % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+      const wrappedGridY = ((head.gridY % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+      const headX = (wrappedGridX + 0.5) * CELL;
+      const headY = (wrappedGridY + 0.5) * CELL;
+      this.forEachWrapped(headX, headY, CELL * 0.78, (px, py) => {
+        this.drawHead(theme, game, px, py, time);
+      });
+    }
 
-      for (let i = length - 1; i >= 0; i -= 1) {
-        const current = game.snake[i];
-        const previous = game.prevSnake[i] || game.prevSnake[game.prevSnake.length - 1] || current;
-        const isHead = i === 0;
-        const ratio = length > 1 ? i / (length - 1) : 0;
-        const size = isHead ? CELL - 2 : CELL - 4;
-        const offset = (CELL - size) / 2;
-        const x = (previous.x + wrappedDelta(current.x - previous.x) * alpha) * CELL + offset;
-        const y = (previous.y + wrappedDelta(current.y - previous.y) * alpha) * CELL + offset;
-        const color = isHead ? theme.head : mixColor(theme.body, theme.tail, ratio);
+    buildSnakeNodes(game, alpha, time) {
+      const nodes = game.snake.map((current, index) => {
+        const previous = game.prevSnake[index] || game.prevSnake[game.prevSnake.length - 1] || current;
+        let dx = current.x - previous.x;
+        let dy = current.y - previous.y;
+        if (dx > GRID_SIZE / 2) dx -= GRID_SIZE;
+        if (dx < -GRID_SIZE / 2) dx += GRID_SIZE;
+        if (dy > GRID_SIZE / 2) dy -= GRID_SIZE;
+        if (dy < -GRID_SIZE / 2) dy += GRID_SIZE;
+        const gridX = previous.x + dx * alpha;
+        const gridY = previous.y + dy * alpha;
+        return {
+          x: (gridX + 0.5) * CELL,
+          y: (gridY + 0.5) * CELL,
+          gridX,
+          gridY,
+          index
+        };
+      });
+      const last = Math.max(1, nodes.length - 1);
 
-        // Draw a mirrored copy whenever a segment straddles a wrap edge.
-        const xs = [x];
-        const ys = [y];
-        if (x < 0) xs.push(x + BOARD_SIZE);
-        if (x + size > BOARD_SIZE) xs.push(x - BOARD_SIZE);
-        if (y < 0) ys.push(y + BOARD_SIZE);
-        if (y + size > BOARD_SIZE) ys.push(y - BOARD_SIZE);
+      nodes.forEach((node, index) => {
+        const before = nodes[Math.max(0, index - 1)];
+        const after = nodes[Math.min(nodes.length - 1, index + 1)];
+        const deltaX = wrapDelta(after.gridX - before.gridX, GRID_SIZE) * CELL;
+        const deltaY = wrapDelta(after.gridY - before.gridY, GRID_SIZE) * CELL;
+        const distance = Math.hypot(deltaX, deltaY) || 1;
+        const directionX = deltaX / distance;
+        const directionY = deltaY / distance;
+        const taper = 1 - index / last;
+        const wave = index === 0
+          ? 0
+          : Math.sin(time * 0.008 - index * 0.7) * CELL * 0.09 * (0.35 + taper * 0.65);
+        node.angle = Math.atan2(directionY, directionX);
+        node.wave = wave;
+        node.x += -directionY * wave;
+        node.y += directionX * wave;
+      });
 
-        xs.forEach((px) => {
-          ys.forEach((py) => {
-            ctx.save();
-            ctx.shadowColor = theme.head;
-            ctx.shadowBlur = isHead ? 19 : 9;
-            roundRectPath(ctx, px, py, size, size, isHead ? 8 : 6);
-            ctx.fillStyle = color;
-            ctx.fill();
-            ctx.shadowBlur = 0;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            roundRectPath(ctx, px + 3, py + 3, size - 6, size - 6, 4);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
-            ctx.fill();
-            ctx.restore();
+      return nodes;
+    }
 
-            if (isHead) this.drawFace(theme, px, py, size, game.direction);
+    buildSmoothSpine(nodes) {
+      const points = [];
+      const last = Math.max(1, nodes.length - 1);
+      for (let index = 0; index < nodes.length - 1; index += 1) {
+        const node = nodes[index];
+        const next = nodes[index + 1];
+        points.push({ x: node.x, y: node.y, gridX: node.gridX, gridY: node.gridY, ratio: index / last });
+        for (let step = 1; step <= 2; step += 1) {
+          const amount = step / 3;
+          points.push({
+            x: node.x + (next.x - node.x) * amount,
+            y: node.y + (next.y - node.y) * amount,
+            gridX: node.gridX + (next.gridX - node.gridX) * amount,
+            gridY: node.gridY + (next.gridY - node.gridY) * amount,
+            ratio: (index + amount) / last
           });
+        }
+      }
+      const tail = nodes[nodes.length - 1];
+      points.push({ x: tail.x, y: tail.y, gridX: tail.gridX, gridY: tail.gridY, ratio: 1 });
+      return points;
+    }
+
+    bodyWidth(ratio) {
+      return CELL * (0.72 - 0.5 * clamp(ratio, 0, 1));
+    }
+
+    buildBodyChains(points) {
+      const chains = [];
+      let chain = [points[0]];
+      for (let index = 1; index < points.length; index += 1) {
+        const previous = chain[chain.length - 1];
+        const current = points[index];
+        if (
+          Math.abs(previous.gridX - current.gridX) > 1.5 ||
+          Math.abs(previous.gridY - current.gridY) > 1.5
+        ) {
+          chains.push(chain);
+          chain = [current];
+        } else {
+          chain.push(current);
+        }
+      }
+      chains.push(chain);
+      return chains.filter((entry) => entry.length > 1);
+    }
+
+    chainOffsets(chain) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      chain.forEach((point) => {
+        minX = Math.min(minX, point.gridX);
+        maxX = Math.max(maxX, point.gridX);
+        minY = Math.min(minY, point.gridY);
+        maxY = Math.max(maxY, point.gridY);
+      });
+      const gridOffsetsX = [0];
+      const gridOffsetsY = [0];
+      if (minX < 0) gridOffsetsX.push(GRID_SIZE);
+      if (maxX >= GRID_SIZE) gridOffsetsX.push(-GRID_SIZE);
+      if (minY < 0) gridOffsetsY.push(GRID_SIZE);
+      if (maxY >= GRID_SIZE) gridOffsetsY.push(-GRID_SIZE);
+      const offsets = [];
+      gridOffsetsX.forEach((gridOffsetX) => {
+        gridOffsetsY.forEach((gridOffsetY) => {
+          offsets.push({ x: gridOffsetX * CELL, y: gridOffsetY * CELL });
+        });
+      });
+      return offsets;
+    }
+
+    buildBodySegments(points) {
+      const segments = [];
+      for (let index = points.length - 1; index > 0; index -= 1) {
+        const from = points[index];
+        const to = points[index - 1];
+        const before = points[Math.min(points.length - 1, index + 1)];
+        const after = points[Math.max(0, index - 2)];
+        const width = (this.bodyWidth(from.ratio) + this.bodyWidth(to.ratio)) / 2;
+        segments.push({
+          from,
+          to,
+          controlA: {
+            x: from.x + (to.x - before.x) / 6,
+            y: from.y + (to.y - before.y) / 6
+          },
+          controlB: {
+            x: to.x - (after.x - from.x) / 6,
+            y: to.y - (after.y - from.y) / 6
+          },
+          width,
+          ratio: (from.ratio + to.ratio) / 2
+        });
+      }
+      return segments;
+    }
+
+    drawBody(theme, points) {
+      const ctx = this.ctx;
+      const chains = this.buildBodyChains(points).map((chain) => ({
+        segments: this.buildBodySegments(chain),
+        offsets: this.chainOffsets(chain)
+      }));
+      const passes = [
+        {
+          color: this.palette.groundShadow || 'rgba(3, 4, 12, 0.5)',
+          alpha: 0.26,
+          width: (width) => width + CELL * 0.12,
+          offsetY: CELL * 0.1,
+          blur: CELL * 0.28
+        },
+        {
+          color: (ratio) => mixColor(theme.body, theme.tail, ratio),
+          alpha: 1,
+          width: (width) => width,
+          offsetY: 0,
+          blur: 0
+        },
+        {
+          color: (ratio) => mixColor(mixColor(theme.body, theme.tail, ratio), '#05040d', 0.2),
+          alpha: 0.16,
+          width: (width) => width * 0.4,
+          offsetY: (width) => width * 0.16,
+          blur: 0
+        },
+        {
+          color: (ratio) => mixColor(mixColor(theme.body, theme.tail, ratio), '#ffffff', 0.45),
+          alpha: 0.28,
+          width: (width) => width * 0.36,
+          offsetY: (width) => -width * 0.17,
+          blur: 0
+        }
+      ];
+
+      passes.forEach((pass) => {
+        chains.forEach((chain) => {
+          chain.offsets.forEach((offset) => {
+            chain.segments.forEach((segment) => {
+              const passOffsetY = typeof pass.offsetY === 'function' ? pass.offsetY(segment.width) : pass.offsetY;
+              ctx.save();
+              ctx.globalAlpha = pass.alpha;
+              ctx.strokeStyle = typeof pass.color === 'function' ? pass.color(segment.ratio) : pass.color;
+              ctx.lineWidth = pass.width(segment.width);
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.shadowColor = pass.blur ? (this.palette.groundShadow || 'rgba(3, 4, 12, 0.5)') : 'transparent';
+              ctx.shadowBlur = pass.blur;
+              ctx.beginPath();
+              ctx.moveTo(segment.from.x + offset.x, segment.from.y + offset.y + passOffsetY);
+              ctx.bezierCurveTo(
+                segment.controlA.x + offset.x,
+                segment.controlA.y + offset.y + passOffsetY,
+                segment.controlB.x + offset.x,
+                segment.controlB.y + offset.y + passOffsetY,
+                segment.to.x + offset.x,
+                segment.to.y + offset.y + passOffsetY
+              );
+              ctx.stroke();
+              ctx.restore();
+            });
+          });
+        });
+      });
+    }
+
+    drawBodyDecor(theme, nodes, time) {
+      const ctx = this.ctx;
+      const color = mixColor(theme.accent, '#ffffff', 0.48);
+      const last = Math.max(1, nodes.length - 1);
+      for (let index = 2; index < nodes.length; index += 3) {
+        const node = nodes[index];
+        const ratio = index / last;
+        const size = CELL * (0.15 - 0.08 * ratio);
+        if (size < CELL * 0.045) continue;
+        const bob = Math.sin(time * 0.006 - index * 0.9) * CELL * 0.045;
+        this.forEachWrapped(node.x, node.y - CELL * 0.16 + bob, CELL * 0.4, (px, py) => {
+          ctx.save();
+          ctx.globalAlpha = 0.3;
+          ctx.fillStyle = color;
+          if (index % 6 === 0) {
+            this.drawHeart(px, py, size);
+          } else {
+            ctx.beginPath();
+            ctx.arc(px, py, size * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
         });
       }
     }
 
-    drawFace(theme, x, y, size, direction) {
+    drawHeart(x, y, size) {
       const ctx = this.ctx;
-      const centerX = x + size / 2;
-      const centerY = y + size / 2;
-      const perpX = -direction.y;
-      const perpY = direction.x;
-      const eyeOffset = size * 0.19;
-      const sideOffset = size * 0.18;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.beginPath();
+      ctx.moveTo(0, size * 0.7);
+      ctx.bezierCurveTo(-size * 1.5, -size * 0.25, -size * 0.6, -size * 1.2, 0, -size * 0.42);
+      ctx.bezierCurveTo(size * 0.6, -size * 1.2, size * 1.5, -size * 0.25, 0, size * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    foodProximity(game) {
+      if (!game.food || !game.snake.length) return { distance: Infinity, x: 0, y: 0 };
+      const head = game.snake[0];
+      const x = wrapDelta(game.food.x - head.x, GRID_SIZE);
+      const y = wrapDelta(game.food.y - head.y, GRID_SIZE);
+      return { distance: Math.hypot(x, y), x, y };
+    }
+
+    drawHead(theme, game, x, y, time) {
+      const ctx = this.ctx;
+      const proximity = this.foodProximity(game);
+      const look = this.localLook(proximity, this.headAngle);
+      const size = CELL * 0.62;
+      const blinkCycle = (time % 4600) / 4600;
+      const blink = blinkCycle > 0.94 ? Math.sin(((blinkCycle - 0.94) / 0.06) * Math.PI) : 0;
+      const excited = proximity.distance <= 2.6;
 
       ctx.save();
-      ctx.fillStyle = 'rgba(3, 8, 18, 0.92)';
-      [sideOffset, -sideOffset].forEach((side) => {
+      ctx.translate(x, y);
+      ctx.rotate(this.headAngle);
+
+      ctx.save();
+      ctx.translate(CELL * 0.03, CELL * 0.1);
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = this.palette.groundShadow || 'rgba(3, 4, 12, 0.5)';
+      ctx.shadowColor = this.palette.groundShadow || 'rgba(3, 4, 12, 0.5)';
+      ctx.shadowBlur = CELL * 0.36;
+      roundRectPath(ctx, -size / 2, -size / 2, size, size, size * 0.38);
+      ctx.fill();
+      ctx.restore();
+
+      const head = ctx.createLinearGradient(-size * 0.4, -size * 0.5, size * 0.45, size * 0.5);
+      head.addColorStop(0, mixColor(theme.head, '#ffffff', 0.48));
+      head.addColorStop(0.55, theme.head);
+      head.addColorStop(1, mixColor(theme.head, theme.accent, 0.28));
+      ctx.fillStyle = head;
+      roundRectPath(ctx, -size / 2, -size / 2, size, size, size * 0.38);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.28;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(0, -size * 0.29, size * 0.34, size * 0.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = 'rgba(255, 118, 148, 0.55)';
+      [-1, 1].forEach((side) => {
         ctx.beginPath();
-        ctx.arc(centerX + direction.x * eyeOffset + perpX * side, centerY + direction.y * eyeOffset + perpY * side, 2.1, 0, Math.PI * 2);
+        ctx.ellipse(side * size * 0.31, size * 0.13, size * 0.1, size * 0.055, 0, 0, Math.PI * 2);
         ctx.fill();
       });
-      ctx.fillStyle = theme.accent;
-      ctx.shadowColor = theme.accent;
-      ctx.shadowBlur = 8;
+      ctx.globalAlpha = 1;
+
+      this.drawBlep(proximity, time, size);
+      [-1, 1].forEach((side) => this.drawKawaiiEye(size, side, look, blink));
+      this.drawCuteMouth(size, excited);
+      ctx.restore();
+    }
+
+    localLook(proximity, angle) {
+      const x = proximity.x * CELL;
+      const y = proximity.y * CELL;
+      const distance = Math.hypot(x, y) || 1;
+      const cosine = Math.cos(-angle);
+      const sine = Math.sin(-angle);
+      return {
+        x: clamp((x * cosine - y * sine) / distance, -1, 1),
+        y: clamp((x * sine + y * cosine) / distance, -1, 1)
+      };
+    }
+
+    drawKawaiiEye(size, side, look, blink) {
+      const ctx = this.ctx;
+      const radius = size * 0.19;
+      const pupilX = clamp(look.x, -0.5, 0.5) * radius * 0.3;
+      const pupilY = clamp(look.y, -0.5, 0.5) * radius * 0.26;
+
+      ctx.save();
+      ctx.translate(side * size * 0.19, -size * 0.04);
+      ctx.scale(1, Math.max(0.08, 1 - blink * 0.92));
+      ctx.fillStyle = '#14162e';
       ctx.beginPath();
-      ctx.arc(centerX + direction.x * size * 0.38, centerY + direction.y * size * 0.38, 1.8, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, radius, radius * 1.06, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.arc(pupilX - radius * 0.32, pupilY - radius * 0.38, radius * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.86)';
+      ctx.beginPath();
+      ctx.arc(pupilX + radius * 0.33, pupilY + radius * 0.34, radius * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawCuteMouth(size, excited) {
+      const ctx = this.ctx;
+      ctx.save();
+      if (excited) {
+        ctx.fillStyle = '#14162e';
+        ctx.beginPath();
+        ctx.ellipse(0, size * 0.16, size * 0.11, size * 0.13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ff6b8b';
+        ctx.beginPath();
+        ctx.ellipse(0, size * 0.2, size * 0.06, size * 0.045, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#14162e';
+        ctx.lineWidth = Math.max(1, CELL * 0.055);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-size * 0.09, size * 0.12);
+        ctx.quadraticCurveTo(-size * 0.045, size * 0.19, 0, size * 0.12);
+        ctx.quadraticCurveTo(size * 0.045, size * 0.19, size * 0.09, size * 0.12);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    drawBlep(proximity, time, size) {
+      const near = proximity.distance <= 3;
+      const period = near ? 0.3 : 0.16;
+      const cycle = (time % 3600) / 3600;
+      if (cycle > period) return;
+      const extension = Math.sin((cycle / period) * Math.PI);
+      const length = CELL * (near ? 0.22 : 0.14) * extension;
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#ff6b8b';
+      roundRectPath(ctx, -size * 0.055, size * 0.1, size * 0.11, length + size * 0.1, size * 0.055);
       ctx.fill();
       ctx.restore();
     }
@@ -667,29 +1250,79 @@
       }
 
       const bob = Math.sin(time * 0.004) * 1.5;
-      for (let i = 5; i >= 0; i -= 1) {
-        const x = 16 + i * 21;
-        const y = 19 + bob;
-        const isHead = i === 0;
-        const size = isHead ? 19 : 17;
-        ctx.save();
-        ctx.shadowColor = theme.head;
-        ctx.shadowBlur = isHead ? 15 : 7;
-        roundRectPath(ctx, x, y, size, size, 6);
-        ctx.fillStyle = isHead ? theme.head : mixColor(theme.body, theme.tail, i / 5);
-        ctx.fill();
-        ctx.restore();
+      const pointY = (index) => 19 + bob + Math.sin(time * 0.008 - index * 0.7) * 1.3;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let index = 5; index > 0; index -= 1) {
+        const fromX = 16 + index * 21;
+        const toX = 16 + (index - 1) * 21;
+        const ratio = (index - 0.5) / 5;
+        ctx.strokeStyle = mixColor(theme.body, theme.tail, ratio);
+        ctx.lineWidth = 10 - ratio * 5;
+        ctx.beginPath();
+        ctx.moveTo(fromX, pointY(index));
+        ctx.quadraticCurveTo((fromX + toX) / 2, (pointY(index) + pointY(index - 1)) / 2 + 1.2, toX, pointY(index - 1));
+        ctx.stroke();
       }
+
+      const headY = pointY(0);
+      const headGradient = ctx.createLinearGradient(7, headY - 9, 25, headY + 9);
+      headGradient.addColorStop(0, mixColor(theme.head, '#ffffff', 0.46));
+      headGradient.addColorStop(1, theme.head);
+      ctx.fillStyle = headGradient;
+      roundRectPath(ctx, 7, headY - 9, 18, 18, 7);
+      ctx.fill();
+      ctx.fillStyle = '#14162e';
+      ctx.beginPath();
+      ctx.arc(13, headY - 3, 2.4, 0, Math.PI * 2);
+      ctx.arc(13, headY + 3, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(12.2, headY - 4, 0.8, 0, Math.PI * 2);
+      ctx.arc(12.2, headY + 2, 0.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 118, 148, 0.55)';
+      ctx.beginPath();
+      ctx.ellipse(9, headY + 3.4, 1.8, 0.9, 0, 0, Math.PI * 2);
+      ctx.ellipse(17, headY + 3.4, 1.8, 0.9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#14162e';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(14, headY + 0.4);
+      ctx.quadraticCurveTo(15.2, headY + 1.6, 16.4, headY + 0.4);
+      ctx.stroke();
 
       const orbX = 165;
       const orbY = 28 + Math.sin(time * 0.006 + 1) * 2;
+      const orbRadius = 8 * (1 + Math.sin(time * 0.006) * 0.06);
+      const core = mixColor(this.palette.foodCore || '#ff8a3d', '#ff4d6d', 0.58);
       const glow = ctx.createRadialGradient(orbX, orbY, 1, orbX, orbY, 16);
       glow.addColorStop(0, this.palette.foodHighlight || '#fff3d6');
-      glow.addColorStop(0.4, this.palette.foodCore || '#ff8a3d');
+      glow.addColorStop(0.4, core);
       glow.addColorStop(1, this.palette.foodFade || 'rgba(255, 138, 61, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(orbX, orbY, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      const fruit = ctx.createRadialGradient(orbX - 3, orbY - 4, 1, orbX, orbY, orbRadius * 1.08);
+      fruit.addColorStop(0, '#fff6ef');
+      fruit.addColorStop(0.25, mixColor(core, '#ffffff', 0.45));
+      fruit.addColorStop(0.7, core);
+      fruit.addColorStop(1, mixColor(core, '#5b1029', 0.45));
+      ctx.fillStyle = fruit;
+      ctx.beginPath();
+      ctx.ellipse(orbX, orbY, orbRadius * 0.95, orbRadius, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6ee7a8';
+      ctx.beginPath();
+      ctx.ellipse(orbX + 3, orbY - 8, 2.6, 1.1, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.beginPath();
+      ctx.ellipse(orbX - 2.8, orbY - 3.2, 1.6, 0.9, -0.6, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -1161,8 +1794,7 @@
       dailyModal: document.getElementById('daily-modal'),
       dailyDate: document.getElementById('daily-date'),
       missionList: document.getElementById('mission-list'),
-      helpModal: document.getElementById('help-modal'),
-      settingsSection: document.getElementById('settings-section'),
+      settingsModal: document.getElementById('settings-modal'),
       sfxToggle: document.getElementById('sfx-toggle'),
       musicToggle: document.getElementById('music-toggle'),
       toast: document.getElementById('toast')
@@ -1210,11 +1842,7 @@
 
     document.getElementById('theme-open').addEventListener('click', () => openModal(dom.themeModal));
     document.getElementById('daily-open').addEventListener('click', () => openModal(dom.dailyModal));
-    document.getElementById('help-open').addEventListener('click', () => openModal(dom.helpModal));
-    document.getElementById('settings-open').addEventListener('click', () => {
-      openModal(dom.helpModal);
-      dom.settingsSection.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    });
+    document.getElementById('settings-open').addEventListener('click', () => openModal(dom.settingsModal));
 
     document.querySelectorAll('[data-close]').forEach((button) => {
       button.addEventListener('click', closeModal);

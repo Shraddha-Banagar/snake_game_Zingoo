@@ -45,6 +45,10 @@
   --obstacle-shadow: rgba(124, 92, 252, 0.7);
   --obstacle-hatch: rgba(255, 138, 61, 0.24);
   --coin-shadow: rgba(255, 184, 77, 0.7);
+  --arena-texture: rgba(167, 139, 250, 0.035);
+  --arena-speckle: rgba(232, 226, 255, 0.045);
+  --portal-recess: rgba(3, 4, 12, 0.55);
+  --ground-shadow: rgba(3, 4, 12, 0.5);
   --home-grid: rgba(139, 92, 246, 0.05);
   --home-snake-head: #a855f7;
   --home-snake-tail: #7c5cfc;
@@ -98,6 +102,10 @@
   --obstacle-shadow: rgba(99, 102, 241, 0.45);
   --obstacle-hatch: rgba(249, 115, 22, 0.28);
   --coin-shadow: rgba(249, 115, 22, 0.5);
+  --arena-texture: rgba(99, 102, 241, 0.045);
+  --arena-speckle: rgba(120, 83, 20, 0.06);
+  --portal-recess: rgba(30, 27, 75, 0.14);
+  --ground-shadow: rgba(30, 27, 75, 0.18);
   --home-grid: rgba(99, 102, 241, 0.06);
   --home-snake-head: #5b46f6;
   --home-snake-tail: #8b5cf6;
@@ -1010,44 +1018,13 @@ kbd {
   text-align: center;
 }
 
-/* How to play + settings */
-
-.help-grid {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  gap: 22px;
-}
+/* Settings */
 
 .help-section {
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--ghost-bg);
-}
-
-.control-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.control-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.control-list li > span:last-child {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text);
 }
 
 .toggle-row {
@@ -1225,11 +1202,6 @@ kbd {
 
   .theme-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .help-grid {
-    grid-template-columns: 1fr;
-    gap: 12px;
   }
 }
 
