@@ -123,14 +123,47 @@
     return { r: (value >> 16) & 255, g: (value >> 8) & 255, b: value & 255 };
   }
 
+  function parseColor(value) {
+    const color = String(value).trim();
+    if (color.startsWith('rgb')) {
+      const parts = color.match(/[\d.]+/g) || [0, 0, 0];
+      return { r: Number(parts[0]) || 0, g: Number(parts[1]) || 0, b: Number(parts[2]) || 0 };
+    }
+    return hexToRgb(color);
+  }
+
   function mixColor(from, to, amount) {
-    const a = hexToRgb(from);
-    const b = hexToRgb(to);
+    const a = parseColor(from);
+    const b = parseColor(to);
     const t = clamp(amount, 0, 1);
     const r = Math.round(a.r + (b.r - a.r) * t);
     const g = Math.round(a.g + (b.g - a.g) * t);
     const blue = Math.round(a.b + (b.b - a.b) * t);
     return `rgb(${r}, ${g}, ${blue})`;
+  }
+
+  function readPalette() {
+    const styles = window.getComputedStyle(document.documentElement);
+    const value = (name) => styles.getPropertyValue(name).trim();
+    return {
+      canvasBg: value('--canvas-bg'),
+      canvasGlow: value('--canvas-glow'),
+      canvasGrid: value('--canvas-grid'),
+      portalGlow: value('--portal-glow'),
+      foodHighlight: value('--food-highlight'),
+      foodCore: value('--food-core'),
+      foodShadow: value('--food-shadow'),
+      foodFade: value('--food-fade'),
+      obstacleFill: value('--obstacle-fill'),
+      obstacleStroke: value('--obstacle-stroke'),
+      obstacleShadow: value('--obstacle-shadow'),
+      obstacleHatch: value('--obstacle-hatch'),
+      coinShadow: value('--coin-shadow'),
+      homeGrid: value('--home-grid'),
+      homeHead: value('--home-snake-head'),
+      homeTail: value('--home-snake-tail'),
+      homeFood: value('--home-food')
+    };
   }
 
   function roundRectPath(ctx, x, y, width, height, radius) {
@@ -158,7 +191,7 @@
         best: { classic: 0, speed: 0, challenge: 0 },
         unlockedThemes: ['cyber'],
         equippedTheme: 'cyber',
-        settings: { sfx: true, music: false },
+        settings: { sfx: true, music: false, theme: 'dark' },
         daily: null
       };
 
@@ -215,7 +248,8 @@
         equippedTheme,
         settings: {
           sfx: parsed.settings ? parsed.settings.sfx !== false : true,
-          music: Boolean(parsed.settings && parsed.settings.music)
+          music: Boolean(parsed.settings && parsed.settings.music),
+          theme: parsed.settings && parsed.settings.theme === 'light' ? 'light' : 'dark'
         },
         daily
       };
@@ -367,8 +401,13 @@
     constructor(canvas) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
+      this.palette = readPalette();
       this.resize();
       window.addEventListener('resize', () => this.resize());
+    }
+
+    setPalette() {
+      this.palette = readPalette();
     }
 
     resize() {
@@ -382,6 +421,7 @@
       const ctx = this.ctx;
       ctx.clearRect(0, 0, BOARD_SIZE, BOARD_SIZE);
       this.drawBackground(time);
+      this.drawPortalEdges();
       this.drawObstacles(game);
       this.drawFood(game, time);
       this.drawCoin(game, time);
@@ -390,13 +430,14 @@
 
     drawBackground() {
       const ctx = this.ctx;
-      const gradient = ctx.createLinearGradient(0, 0, BOARD_SIZE, BOARD_SIZE);
-      gradient.addColorStop(0, '#0a0e1d');
-      gradient.addColorStop(1, '#070912');
+      const palette = this.palette;
+      const gradient = ctx.createRadialGradient(BOARD_SIZE / 2, 0, 12, BOARD_SIZE / 2, BOARD_SIZE / 2, BOARD_SIZE * 0.82);
+      gradient.addColorStop(0, palette.canvasGlow || '#1c1b3a');
+      gradient.addColorStop(1, palette.canvasBg || '#0d0f1e');
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, BOARD_SIZE, BOARD_SIZE);
 
-      ctx.strokeStyle = 'rgba(125, 150, 220, 0.055)';
+      ctx.strokeStyle = palette.canvasGrid || 'rgba(139, 92, 246, 0.06)';
       ctx.lineWidth = 1;
       for (let i = 0; i <= GRID_SIZE; i += 1) {
         const position = i * CELL + 0.5;
@@ -411,6 +452,18 @@
       }
     }
 
+    drawPortalEdges() {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.strokeStyle = this.palette.portalGlow || 'rgba(167, 139, 250, 0.22)';
+      ctx.shadowColor = this.palette.portalGlow || 'rgba(167, 139, 250, 0.22)';
+      ctx.shadowBlur = 16;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([10, 8]);
+      ctx.strokeRect(2, 2, BOARD_SIZE - 4, BOARD_SIZE - 4);
+      ctx.restore();
+    }
+
     drawObstacles(game) {
       const ctx = this.ctx;
       game.obstacles.forEach((key) => {
@@ -419,17 +472,17 @@
         const py = y * CELL + 2;
         const size = CELL - 4;
         ctx.save();
-        ctx.shadowColor = 'rgba(255, 84, 112, 0.75)';
+        ctx.shadowColor = this.palette.obstacleShadow || 'rgba(124, 92, 252, 0.7)';
         ctx.shadowBlur = 13;
         roundRectPath(ctx, px, py, size, size, 5);
-        ctx.fillStyle = 'rgba(70, 20, 50, 0.94)';
+        ctx.fillStyle = this.palette.obstacleFill || 'rgba(88, 52, 170, 0.34)';
         ctx.fill();
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(255, 84, 112, 0.55)';
+        ctx.strokeStyle = this.palette.obstacleStroke || 'rgba(167, 139, 250, 0.55)';
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.clip();
-        ctx.strokeStyle = 'rgba(255, 84, 112, 0.24)';
+        ctx.strokeStyle = this.palette.obstacleHatch || 'rgba(255, 138, 61, 0.24)';
         ctx.lineWidth = 2;
         for (let offset = -CELL; offset < CELL * 2; offset += 8) {
           ctx.beginPath();
@@ -448,19 +501,18 @@
       const y = (game.food.y + 0.5) * CELL;
       const radius = CELL * 0.32 * (1 + Math.sin(time * 0.006) * 0.09);
       const glow = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, radius * 2.2);
-      glow.addColorStop(0, '#ffffff');
-      glow.addColorStop(0.25, '#ff9ec9');
-      glow.addColorStop(0.6, '#ff4f95');
-      glow.addColorStop(1, 'rgba(255, 79, 149, 0)');
+      glow.addColorStop(0, this.palette.foodHighlight || '#fff3d6');
+      glow.addColorStop(0.35, this.palette.foodCore || '#ff8a3d');
+      glow.addColorStop(1, this.palette.foodFade || 'rgba(255, 138, 61, 0)');
       ctx.save();
-      ctx.shadowColor = '#ff4f95';
+      ctx.shadowColor = this.palette.foodShadow || 'rgba(255, 138, 61, 0.72)';
       ctx.shadowBlur = 22;
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#ff75ae';
+      ctx.fillStyle = this.palette.foodCore || '#ff8a3d';
       ctx.beginPath();
       ctx.arc(x, y, radius * 0.66, 0, Math.PI * 2);
       ctx.fill();
@@ -485,7 +537,7 @@
       ctx.globalAlpha = fade;
       ctx.translate(x, y);
       ctx.scale(spin, 1);
-      ctx.shadowColor = 'rgba(255, 200, 87, 0.85)';
+      ctx.shadowColor = this.palette.coinShadow || 'rgba(255, 184, 77, 0.7)';
       ctx.shadowBlur = 18;
       const gold = ctx.createRadialGradient(-3, -4, 1, 0, 0, radius * 1.25);
       gold.addColorStop(0, '#fff6c6');
@@ -600,13 +652,13 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const background = ctx.createLinearGradient(0, 0, width, height);
-      background.addColorStop(0, '#0d1224');
-      background.addColorStop(1, '#070a14');
+      const background = ctx.createRadialGradient(width / 2, 0, 4, width / 2, height / 2, width * 0.7);
+      background.addColorStop(0, this.palette.canvasGlow || '#1c1b3a');
+      background.addColorStop(1, this.palette.canvasBg || '#0d0f1e');
       ctx.fillStyle = background;
       ctx.fillRect(0, 0, width, height);
 
-      ctx.strokeStyle = 'rgba(125, 150, 220, 0.06)';
+      ctx.strokeStyle = this.palette.canvasGrid || 'rgba(139, 92, 246, 0.06)';
       for (let x = 0; x < width; x += 18) {
         ctx.beginPath();
         ctx.moveTo(x + 0.5, 0);
@@ -632,13 +684,196 @@
       const orbX = 165;
       const orbY = 28 + Math.sin(time * 0.006 + 1) * 2;
       const glow = ctx.createRadialGradient(orbX, orbY, 1, orbX, orbY, 16);
-      glow.addColorStop(0, '#ffffff');
-      glow.addColorStop(0.35, '#ff7fb4');
-      glow.addColorStop(1, 'rgba(255, 79, 149, 0)');
+      glow.addColorStop(0, this.palette.foodHighlight || '#fff3d6');
+      glow.addColorStop(0.4, this.palette.foodCore || '#ff8a3d');
+      glow.addColorStop(1, this.palette.foodFade || 'rgba(255, 138, 61, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(orbX, orbY, 16, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+
+  /* ---------- Ambient home-screen backdrop ---------- */
+
+  class HomeBackdrop {
+    constructor(canvas) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.palette = readPalette();
+      this.cell = 56;
+      this.tickMs = 190;
+      this.raf = 0;
+      this.running = false;
+      this.loop = this.loop.bind(this);
+      this.resize();
+      window.addEventListener('resize', () => this.resize());
+    }
+
+    setPalette() {
+      this.palette = readPalette();
+    }
+
+    resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.width = window.innerWidth;
+      this.height = window.innerHeight;
+      this.canvas.width = this.width * dpr;
+      this.canvas.height = this.height * dpr;
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.cols = Math.max(8, Math.ceil(this.width / this.cell));
+      this.rows = Math.max(8, Math.ceil(this.height / this.cell));
+      this.reset();
+      if (!this.running) this.draw(1);
+    }
+
+    reset() {
+      this.directions = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
+      this.legSteps = [
+        Math.max(5, Math.floor(this.cols * 0.55)),
+        Math.max(3, Math.floor(this.rows * 0.32)),
+        Math.max(5, Math.floor(this.cols * 0.55)),
+        Math.max(3, Math.floor(this.rows * 0.32))
+      ];
+      const startX = 2;
+      const startY = Math.max(1, Math.floor(this.rows * 0.42));
+      this.snake = Array.from({ length: 10 }, (_, index) => ({
+        x: (startX - index + this.cols * 2) % this.cols,
+        y: startY
+      }));
+      this.prevSnake = this.cloneSnake();
+      this.leg = 0;
+      this.legStep = 0;
+      this.direction = this.directions[0];
+      this.accumulator = 0;
+      this.lastFrame = performance.now();
+    }
+
+    cloneSnake() {
+      return this.snake.map((segment) => ({ x: segment.x, y: segment.y }));
+    }
+
+    start() {
+      if (this.running) return;
+      this.running = true;
+      this.lastFrame = performance.now();
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.draw(1);
+        return;
+      }
+      this.raf = requestAnimationFrame(this.loop);
+    }
+
+    stop() {
+      this.running = false;
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+
+    loop(timestamp) {
+      if (!this.running) return;
+      const delta = Math.min(80, Math.max(0, timestamp - this.lastFrame));
+      this.lastFrame = timestamp;
+      this.accumulator += delta;
+      while (this.accumulator >= this.tickMs) {
+        this.accumulator -= this.tickMs;
+        this.advance();
+      }
+      this.draw(this.accumulator / this.tickMs);
+      this.raf = requestAnimationFrame(this.loop);
+    }
+
+    advance() {
+      if (this.legStep >= this.legSteps[this.leg]) {
+        this.leg = (this.leg + 1) % this.directions.length;
+        this.legStep = 0;
+      }
+      this.direction = this.directions[this.leg];
+      this.prevSnake = this.cloneSnake();
+      const head = this.snake[0];
+      this.snake.unshift({
+        x: (head.x + this.direction.x + this.cols) % this.cols,
+        y: (head.y + this.direction.y + this.rows) % this.rows
+      });
+      this.snake.pop();
+      this.legStep += 1;
+    }
+
+    draw(alpha) {
+      const ctx = this.ctx;
+      const palette = this.palette;
+      const boardWidth = this.cols * this.cell;
+      const boardHeight = this.rows * this.cell;
+      ctx.clearRect(0, 0, this.width, this.height);
+
+      ctx.save();
+      ctx.strokeStyle = palette.homeGrid || 'rgba(139, 92, 246, 0.05)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x <= boardWidth; x += this.cell) {
+        ctx.beginPath();
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, boardHeight);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= boardHeight; y += this.cell) {
+        ctx.beginPath();
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(boardWidth, y + 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const wrappedDelta = (delta, count) => {
+        if (delta > count / 2) return delta - count;
+        if (delta < -count / 2) return delta + count;
+        return delta;
+      };
+      const tail = palette.homeTail || '#7c5cfc';
+      const headColor = palette.homeHead || '#a855f7';
+      const size = this.cell - 12;
+      const offset = (this.cell - size) / 2;
+
+      for (let i = this.snake.length - 1; i >= 0; i -= 1) {
+        const current = this.snake[i];
+        const previous = this.prevSnake[i] || current;
+        const ratio = this.snake.length > 1 ? i / (this.snake.length - 1) : 0;
+        const x = (previous.x + wrappedDelta(current.x - previous.x, this.cols) * alpha) * this.cell + offset;
+        const y = (previous.y + wrappedDelta(current.y - previous.y, this.rows) * alpha) * this.cell + offset;
+        const xs = [x];
+        const ys = [y];
+        if (x < 0) xs.push(x + boardWidth);
+        if (x + size > this.width) xs.push(x - boardWidth);
+        if (y < 0) ys.push(y + boardHeight);
+        if (y + size > this.height) ys.push(y - boardHeight);
+
+        xs.forEach((px) => {
+          ys.forEach((py) => {
+            ctx.save();
+            ctx.globalAlpha = 0.48 - ratio * 0.22;
+            ctx.shadowColor = headColor;
+            ctx.shadowBlur = i === 0 ? 18 : 8;
+            roundRectPath(ctx, px, py, size, size, 9);
+            ctx.fillStyle = mixColor(tail, headColor, 1 - ratio);
+            ctx.fill();
+            ctx.restore();
+          });
+        });
+      }
+
+      const lead = this.snake[0];
+      const orbX = ((lead.x + this.direction.x + this.cols) % this.cols + 0.5) * this.cell;
+      const orbY = ((lead.y + this.direction.y + this.rows) % this.rows + 0.5) * this.cell;
+      const orb = ctx.createRadialGradient(orbX, orbY, 1, orbX, orbY, 20);
+      orb.addColorStop(0, palette.foodHighlight || '#fff3d6');
+      orb.addColorStop(0.35, palette.homeFood || '#ff8a3d');
+      orb.addColorStop(1, palette.foodFade || 'rgba(255, 138, 61, 0)');
+      ctx.save();
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = orb;
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
 
@@ -880,6 +1115,7 @@
   let profile;
   let sound;
   let renderer;
+  let homeBackdrop;
   let game;
   let selectedMode = 'classic';
   let selectedDifficulty = 'medium';
@@ -901,6 +1137,9 @@
       modeSelector: document.getElementById('mode-selector'),
       difficultySelector: document.getElementById('difficulty-selector'),
       playBtn: document.getElementById('play-btn'),
+      themeToggle: document.getElementById('theme-toggle'),
+      themeColor: document.getElementById('theme-color'),
+      homeCanvas: document.getElementById('home-canvas'),
       canvas: document.getElementById('game-canvas'),
       hudScore: document.getElementById('hud-score'),
       hudBest: document.getElementById('hud-best'),
@@ -932,6 +1171,7 @@
     profile = store.load();
     ensureDailyFresh();
     renderer = new Renderer(dom.canvas);
+    homeBackdrop = new HomeBackdrop(dom.homeCanvas);
     sound = new SoundManager(profile.settings);
     game = new Game(renderer, sound, {
       onScore: handleScore,
@@ -942,10 +1182,13 @@
     });
 
     applyAccent();
+    applyVisualTheme();
     applySettingsToUI();
     setScreen('home');
     updateHud();
     wireEvents();
+    requestAnimationFrame(alignPillIndicators);
+    window.addEventListener('resize', alignPillIndicators);
     window.addEventListener('beforeunload', () => store.save(profile));
   }
 
@@ -958,6 +1201,7 @@
     });
 
     dom.playBtn.addEventListener('click', startGame);
+    dom.themeToggle.addEventListener('click', toggleVisualTheme);
     dom.pauseBtn.addEventListener('click', togglePause);
     dom.resumeBtn.addEventListener('click', togglePause);
     dom.pauseHomeBtn.addEventListener('click', goHome);
@@ -1031,6 +1275,7 @@
       pill.classList.toggle('is-selected', selected);
       pill.setAttribute('aria-pressed', String(selected));
     });
+    movePillIndicator(container, button);
     sound.unlock();
     sound.playClick();
     updateHud();
@@ -1039,6 +1284,8 @@
   function setScreen(name) {
     dom.screens.forEach((screen) => screen.classList.toggle('is-active', screen.id === `${name}-screen`));
     dom.body.dataset.screen = name;
+    if (name === 'home') homeBackdrop.start();
+    else homeBackdrop.stop();
   }
 
   function startGame() {
@@ -1191,11 +1438,44 @@
     dom.musicToggle.checked = profile.settings.music;
   }
 
+  function movePillIndicator(container, button) {
+    const indicator = container.querySelector('.pill-indicator');
+    if (!indicator || !button) return;
+    indicator.style.width = `${button.offsetWidth}px`;
+    indicator.style.transform = `translateX(${button.offsetLeft - 4}px)`;
+  }
+
+  function alignPillIndicators() {
+    movePillIndicator(dom.modeSelector, dom.modeSelector.querySelector('.pill.is-selected'));
+    movePillIndicator(dom.difficultySelector, dom.difficultySelector.querySelector('.pill.is-selected'));
+  }
+
+  function applyVisualTheme() {
+    const mode = profile.settings.theme === 'light' ? 'light' : 'dark';
+    const switchingToLight = mode === 'dark';
+    dom.root.dataset.theme = mode;
+    dom.themeToggle.setAttribute('aria-label', switchingToLight ? 'Switch to light theme' : 'Switch to dark theme');
+    dom.themeToggle.dataset.tooltip = switchingToLight ? 'Light Mode' : 'Dark Mode';
+    dom.themeColor.setAttribute('content', switchingToLight ? '#0D0F1E' : '#F5F4FA');
+    renderer.setPalette();
+    homeBackdrop.setPalette();
+    homeBackdrop.draw(1);
+  }
+
+  function toggleVisualTheme() {
+    profile.settings.theme = profile.settings.theme === 'light' ? 'dark' : 'light';
+    store.save(profile);
+    sound.unlock();
+    sound.playClick();
+    applyVisualTheme();
+    showToast(`${profile.settings.theme === 'light' ? 'Light' : 'Dark'} mode enabled`);
+  }
+
   function applyAccent() {
     const theme = THEME_BY_ID[profile.equippedTheme] || THEMES[0];
     const rgb = hexToRgb(theme.head);
-    dom.root.style.setProperty('--accent', theme.head);
-    dom.root.style.setProperty('--accent-rgb', `${rgb.r}, ${rgb.g}, ${rgb.b}`);
+    dom.root.style.setProperty('--snake-accent', theme.head);
+    dom.root.style.setProperty('--snake-accent-rgb', `${rgb.r}, ${rgb.g}, ${rgb.b}`);
   }
 
   function showToast(message) {
